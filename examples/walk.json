@@ -1,0 +1,11 @@
+{
+  "recording_id": "O",
+  "speaker": "林阿婆",
+  "archive": "桂桥社区文化站",
+  "reference": "访谈卡 GQ-08",
+  "beats": ["桥名", "石阶", "渡口", "铜铃", "米船", "晒场", "榕荫", "收伞"],
+  "excerpts": [
+    {"name": "桥边旧景", "start": 0, "end": 5},
+    {"name": "码头回忆", "start": 4, "end": 8}
+  ]
+}
