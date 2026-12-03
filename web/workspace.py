@@ -82,10 +82,12 @@ def _revision_field(fields: dict[str, str]) -> int:
 
 
 def _status(error: Exception) -> int:
-    if isinstance(error, (DraftNotFound, RevisionNotFound, ReceiptNotFound, RecordingNotFound)):
+    from crossfade.service import CrossfadeConflict, CrossfadeNotFound, HearingUnavailable
+    if isinstance(error, (DraftNotFound, RevisionNotFound, ReceiptNotFound, RecordingNotFound,
+                          CrossfadeNotFound)):
         return 404
     if isinstance(error, (RecordingConflict, StaleEdit, DestinationOccupied, IncompleteSelection,
-                          UnreviewedRevision, EmptyTrack)):
+                          UnreviewedRevision, EmptyTrack, CrossfadeConflict, HearingUnavailable)):
         return 409
     return 400
 
@@ -196,6 +198,7 @@ def render_workspace(
     message: str = '',
     selection: PageSelection | None = None,
     edit_fields: dict[str, str] | None = None,
+    crossfade_fields: dict[str, str] | None = None,
 ) -> Response:
     revision = get_revision(db, draft_id, number)
     current = get_revision(db, draft_id) if number is not None else revision
@@ -210,6 +213,9 @@ def render_workspace(
     else:
         notice = ''
     number = revision.number
+    from web.crossfade import render_draft_crossfade_section
+    crossfade_section = render_draft_crossfade_section(
+        db, draft_id, number, crossfade_fields)
     return page(revision.title, f'''{notice}
       <p id="preview" data-revision="{number}">所见修订 r{number} · 当前稿 r{current.number}
         · <a href="{root}">打开当前稿</a></p>
@@ -217,6 +223,7 @@ def render_workspace(
       <p><a href="{root}/preview.json?rev={number}">逐拍数据</a></p>{timeline}
       <section><h2>编辑片段</h2>{render_edit_form(revision, edit_fields)}</section>
       <section><h2>审听圈选</h2>{render_mute_form(draft_id, number, selection)}</section>
+      {crossfade_section}
       {_review_controls(draft_id, number, reviewed)}''', status)
 
 
@@ -281,6 +288,19 @@ def handle_receipt(db: sqlite3.Connection, receipt: str, part: str = '') -> Resp
     if part == 'manifest.json':
         return _data(sample.manifest)
     url = f'/receipts/{sample.receipt}'
+    confirmation_html = ''
+    confirmations = sample.manifest.get('confirmations') if isinstance(sample.manifest, dict) else None
+    if confirmations:
+        rows = ''.join(
+            f'<li>第 {item["window"]} 窗 · 帧位 [{item["start"]}, {item["end"]})'
+            f' · 确认听样 <code>{escape(str(item["heard"]))}</code></li>'
+            for item in confirmations)
+        frame_count = len(sample.manifest.get('frames', ()))
+        confirmation_html = (
+            f'<section><h2>叠化校样确认与逐帧贡献</h2><ul>{rows}</ul>'
+            f'<p>清单含 {frame_count} 个输出帧的逐帧贡献与精确权重，'
+            f'凭原录帧与权重可按清单 rule 复算 PCM。</p></section>')
     return page('固定试听件', f'''<p id="receipt">领取号 {sample.receipt} · 稿 {sample.draft_id} · r{sample.revision}</p>
       <audio controls preload="none" src="{url}/audio.wav"></audio>
-      <p><a href="{url}/audio.wav" download>下载试听</a> · <a href="{url}/manifest.json">领取出处清单</a></p>''')
+      <p><a href="{url}/audio.wav" download>下载试听</a> · <a href="{url}/manifest.json">领取出处清单</a></p>
+      {confirmation_html}''')

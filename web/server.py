@@ -7,8 +7,18 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from edit.store import initialize_edit_schema
+from crossfade.store import initialize_crossfade_schema
 from publish.store import initialize_publish_schema
 from sources.store import initialize_source_schema
+from web.crossfade import (
+    handle_crossfade_action,
+    handle_crossfade_create,
+    handle_crossfade_page,
+    handle_crossfade_audio,
+    handle_crossfade_manifest,
+    handle_crossfade_state,
+    handle_window_audio,
+)
 from web.edit_forms import form_integer
 from web.workspace import (
     Response, _status, error_page, handle_create, handle_edit, handle_freeze,
@@ -18,6 +28,7 @@ from web.workspace import (
 
 DRAFT_ROUTE = re.compile(r'/drafts/([0-9]+)(?:/([a-z.]+))?')
 RECEIPT_ROUTE = re.compile(r'/receipts/([A-Za-z0-9]+)(?:/(audio\.wav|manifest\.json))?')
+CROSSFADE_ROUTE = re.compile(r'/crossfades/([A-Za-z0-9]+)(?:/([A-Za-z0-9.]+))?')
 
 
 def connect_workspace(path: str | Path) -> sqlite3.Connection:
@@ -31,6 +42,7 @@ def initialize_workspace(path: str | Path) -> None:
         initialize_source_schema(db)
         initialize_edit_schema(db)
         initialize_publish_schema(db)
+        initialize_crossfade_schema(db)
 
 
 def _fields(encoded: str) -> dict[str, str]:
@@ -50,6 +62,20 @@ def _dispatch_get(db: sqlite3.Connection, path: str, query: dict[str, str]) -> R
     receipt = RECEIPT_ROUTE.fullmatch(path)
     if receipt:
         return handle_receipt(db, receipt[1], receipt[2] or '')
+    crossfade = CROSSFADE_ROUTE.fullmatch(path)
+    if crossfade:
+        proof_id, part = crossfade[1], crossfade[2] or ''
+        if part == 'state.json':
+            return handle_crossfade_state(db, proof_id)
+        if part == 'audio.wav':
+            return handle_crossfade_audio(db, proof_id, query.get('view', ''))
+        if part == 'window.wav':
+            return handle_window_audio(
+                db, proof_id, query.get('window', ''), query.get('heard', ''))
+        if part == 'manifest.json':
+            return handle_crossfade_manifest(db, proof_id, query.get('view', ''))
+        if part == '':
+            return handle_crossfade_page(db, proof_id)
     draft = DRAFT_ROUTE.fullmatch(path)
     if draft:
         draft_id = form_integer(draft[1], '稿号', identifier=True)
@@ -66,10 +92,14 @@ def _dispatch_post(db: sqlite3.Connection, path: str, fields: dict[str, str]) ->
     if path == '/drafts':
         return handle_create(db, fields)
     draft = DRAFT_ROUTE.fullmatch(path)
-    handlers = {'edit': handle_edit, 'mute': handle_mute, 'review': handle_review, 'freeze': handle_freeze}
+    handlers = {'edit': handle_edit, 'mute': handle_mute, 'review': handle_review,
+                'freeze': handle_freeze, 'crossfades': handle_crossfade_create}
     if draft and draft[2] in handlers:
         draft_id = form_integer(draft[1], '稿号', identifier=True)
         return handlers[draft[2]](db, draft_id, fields)
+    crossfade = CROSSFADE_ROUTE.fullmatch(path)
+    if crossfade and crossfade[2] in ('overlap', 'confirm', 'freeze'):
+        return handle_crossfade_action(db, crossfade[1], crossfade[2], fields)
     return error_page('无此入口', 404)
 
 
